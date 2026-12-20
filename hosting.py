@@ -35,7 +35,9 @@ def check_repo():
 
 
 def upload_images(paths, folder):
-    """Commit each image to posts/<folder>/ and return their raw public URLs."""
+    """Commit each image to posts/<folder>/ and return their public raw URLs.
+    URLs are pinned to the upload commit's SHA (not the branch name), so the CDN can never
+    serve Instagram a stale or not-yet-propagated copy."""
     repo, branch, headers = _gh()
     urls = []
     for p in paths:
@@ -50,21 +52,28 @@ def upload_images(paths, folder):
         r = requests.put(api, headers=headers, json=body, timeout=120)
         if r.status_code not in (200, 201):
             raise RuntimeError(f"GitHub upload failed for {rel}: {r.status_code} {_msg(r)}")
-        urls.append(f"https://raw.githubusercontent.com/{repo}/{branch}/{rel}")
+        ref = (r.json().get("commit") or {}).get("sha") or branch
+        urls.append(f"https://raw.githubusercontent.com/{repo}/{ref}/{rel}")
         print(f"    uploaded {rel}")
     return urls
 
 
-def wait_until_live(urls, tries=12, delay=5):
-    """Instagram downloads the image itself, so make sure each URL is already served as an image."""
-    for u in urls:
+def wait_until_live(urls, paths, tries=12, delay=5):
+    """Instagram downloads each image itself, so before calling the Graph API make sure every
+    URL is publicly served as a JPEG with exactly the bytes we uploaded (no auth header used)."""
+    for u, p in zip(urls, paths):
+        want = os.path.getsize(p)
+        last = "no response"
         for _ in range(tries):
             try:
                 r = requests.get(u, timeout=30)
-                if r.status_code == 200 and "image" in r.headers.get("content-type", ""):
+                ctype = r.headers.get("content-type", "")
+                if r.status_code == 200 and ctype.startswith("image/jpeg") and len(r.content) == want:
                     break
-            except requests.RequestException:
-                pass
+                last = f"HTTP {r.status_code}, {ctype or 'no content-type'}, {len(r.content)}/{want} bytes"
+            except requests.RequestException as e:
+                last = type(e).__name__
             time.sleep(delay)
         else:
-            raise RuntimeError(f"Image URL not reachable yet: {u}")
+            raise RuntimeError(f"Image URL not publicly reachable ({last}): {u}")
+    print(f"    all {len(urls)} image URL(s) are public and complete")

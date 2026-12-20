@@ -1,4 +1,4 @@
-"""Quantum Quarks bot - stage 1: topic -> research -> write -> fact-check -> images -> slides.
+"""Quantum Quarks bot: topic -> research -> write -> fact-check -> drawn slides -> (post).
 Posts are saved to ./output/<date>-<topic>-<format>/ for review (Instagram upload comes next).
 
 Usage:
@@ -6,7 +6,6 @@ Usage:
   python main.py                             # carousel, model picks a fresh topic
   python main.py --format single
   python main.py --topic "How does flash memory work?"
-  python main.py --images cover              # AI image for the cover only (saves quota)
   python main.py --post                      # create, then ask approval and post to Instagram
   python main.py --auto                      # unattended: safety gates, then post (daily schedule)
   python main.py --dry-run                   # create everything, never post
@@ -32,15 +31,15 @@ DEMO_POST = {
         {"title": "Waves, not balls",
          "body": "At the nanoscale, particles behave like **waves** that spread out, "
                  "not like tiny solid balls.",
-         "image_prompt": "glowing particles spreading as waves"},
+         "visual": "waves"},
         {"title": "Quantum **tunneling**",
          "body": "A wave doesn't stop dead at a thin barrier. There's a small chance the "
                  "particle shows up on the ==other side==!",
-         "image_prompt": "glowing waves passing through a glass barrier on a chip"},
+         "visual": "atom"},
         {"title": "Why **you care**",
          "body": "Without quantum tunneling, flash memory couldn't store data. Your phone "
                  "uses this ==quantum effect== to save every photo and text!",
-         "image_prompt": "smartphone exploded view with glowing circuits"},
+         "visual": "phone"},
     ],
     "takeaway": "Your phone stores your **memories** thanks to a quantum effect called ==tunneling==.",
     "caption": ("Your phone is secretly a quantum machine. Every photo you save depends on "
@@ -48,7 +47,7 @@ DEMO_POST = {
                 "explain next?"),
     "hashtags": ["#quantumphysics", "#physics", "#science", "#quantumtunneling", "#technology",
                  "#sciencefacts", "#quantumquarks", "#didyouknow"],
-    "cover_image_prompt": "a friendly young scientist pointing at the camera in a glowing futuristic lab",
+    "cover_visual": "atom",
 }
 
 
@@ -106,9 +105,6 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--format", choices=["carousel", "single"], default="carousel")
     ap.add_argument("--topic", help="skip topic picking and use this topic")
-    ap.add_argument("--images", choices=["all", "cover", "none"], default="all",
-                    help="how many AI images to generate (default: one per slide)")
-    ap.add_argument("--no-ai-image", action="store_true", help="same as --images none")
     ap.add_argument("--no-review", action="store_true", help="skip the fact-check pass")
     ap.add_argument("--demo", action="store_true", help="offline sample post, no API keys")
     ap.add_argument("--post", action="store_true", help="after creating, ask for approval and post to Instagram")
@@ -124,14 +120,12 @@ def main():
         if posted_today():
             print("Already posted today (UTC). Nothing to do.")
             return
-        import instagram  # fail early, before spending any Gemini/Cloudflare quota
+        import instagram  # fail early, before spending any Gemini quota
         try:
             me = instagram.whoami()
             print(f"Instagram token OK: @{me.get('username')}")
         except Exception as e:
             sys.exit(f"STOP: Instagram token/ID problem, nothing was created. {e}")
-    if args.no_ai_image:
-        args.images = "none"
 
     import slides  # imported here so --demo works with only Pillow installed
     brand = os.environ.get("BRAND_HANDLE", "@quantumquarks8")
@@ -139,7 +133,7 @@ def main():
     facts, issues, confidence = None, [], "n/a"
     if args.demo:
         post = DEMO_POST
-        print("Demo mode: using the built-in sample post and built-in neon visuals.")
+        print("Demo mode: using the built-in sample post.")
     else:
         import llm
         import research
@@ -148,19 +142,19 @@ def main():
         if args.topic:
             info = {"topic": args.topic, "wiki_query": args.topic}
         else:
-            print("1/5 Picking a fresh topic...")
+            print("1/4 Picking a fresh topic...")
             info = llm.pick_topic(history)
         print(f"    Topic: {info['topic']}")
 
-        print("2/5 Researching on Wikipedia...")
+        print("2/4 Researching on Wikipedia...")
         facts = research.wiki_facts(info["wiki_query"])
         print(f"    Source: {facts['title']}" if facts else "    No page found, using textbook science only.")
 
-        print("3/5 Writing the post...")
+        print("3/4 Writing the post...")
         post = llm.write_post(info["topic"], facts, args.format)
 
         if not args.no_review:
-            print("4/5 Fact-checking the draft...")
+            print("4/4 Fact-checking the draft...")
             post, issues, confidence = llm.review_post(post, facts, args.format)
             for i in issues:
                 print(f"    - {i}")
@@ -170,30 +164,8 @@ def main():
                            f"{datetime.date.today()}-{slugify(post['topic'])}-{args.format}")
     os.makedirs(out_dir, exist_ok=True)
 
-    # AI artwork: cover first, then one per slide. If the free daily allowance runs out
-    # (or keys are missing) the remaining slides use the built-in neon visuals instead.
-    arts = []
-    if not args.demo and args.images != "none":
-        import images
-        prompts = [post["cover_image_prompt"]]
-        if args.format == "carousel" and args.images == "all":
-            prompts += [s["image_prompt"] for s in post["slides"]]
-        print(f"5/5 Generating up to {len(prompts)} image(s) with Cloudflare...")
-        ai_ok = True
-        for i, pr in enumerate(prompts):
-            path = None
-            if ai_ok:
-                try:
-                    path = images.generate(pr, os.path.join(out_dir, f"art_{i}.png"))
-                    if path is None:
-                        print("    No Cloudflare keys set; using built-in neon visuals.")
-                        ai_ok = False
-                except Exception as e:
-                    print(f"    Image {i + 1} failed ({e}); using built-in neon visuals for the rest.")
-                    ai_ok = False
-            arts.append(path)
-
-    paths = slides.render_post(post, args.format, out_dir, brand, arts)
+    print("Drawing the slides...")
+    paths = slides.render_post(post, args.format, out_dir, brand)
 
     tags = " ".join(t if t.startswith("#") else "#" + t for t in post["hashtags"])
     with open(os.path.join(out_dir, "caption.txt"), "w", encoding="utf-8") as f:
