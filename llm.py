@@ -2,6 +2,7 @@ import json
 import os
 import re
 
+from scenes import SCENES
 from util import request_with_retry
 
 SYSTEM = (
@@ -56,8 +57,8 @@ Return JSON only:
 
 # ---------- Step 2: write the post ----------
 def _check_post(p, fmt):
-    need = ["topic", "hook", "short_answer", "slides", "takeaway",
-            "caption", "hashtags", "cover_image_prompt"]
+    # "visual" / "cover_visual" are optional: slides.py picks a scene by keyword if missing
+    need = ["topic", "hook", "short_answer", "slides", "takeaway", "caption", "hashtags"]
     missing = [k for k in need if k not in p]
     if missing:
         raise ValueError(f"missing keys: {missing}")
@@ -65,8 +66,8 @@ def _check_post(p, fmt):
         if not 3 <= len(p["slides"]) <= 5:
             raise ValueError("carousel needs 3-5 slides")
         for s in p["slides"]:
-            if not all(k in s for k in ("title", "body", "image_prompt")):
-                raise ValueError("slide missing title/body/image_prompt")
+            if not all(k in s for k in ("title", "body")):
+                raise ValueError("slide missing title/body")
     return p
 
 
@@ -76,6 +77,7 @@ def write_post(topic, facts, fmt):
     else:
         source = "SOURCE TEXT: none found. Use only well-established textbook science."
     n = 4 if fmt == "carousel" else 0
+    visuals = " | ".join(SCENES)
     prompt = f"""Topic: {topic}
 Format: {fmt}
 
@@ -89,17 +91,21 @@ Write the post as JSON with exactly these keys:
  "slides": [{{
     "title": "max 4 words, no numbering (numbers are added automatically)",
     "body": "max 30 words, simple words, highlight 1-2 key phrases",
-    "image_prompt": "one concrete visual scene that illustrates THIS slide (objects, glowing particles, devices). No text."}}],
+    "visual": "the drawn illustration that best fits THIS slide, exactly one of: {visuals}"}}],
  "takeaway": "one memorable sentence, max 20 words",
  "caption": "friendly Instagram caption, max 110 words, ends with a question to the reader",
  "hashtags": ["8 to 12 relevant hashtags without spaces"],
- "cover_image_prompt": "hero image for the cover: either a friendly young scientist pointing at the camera in a glowing futuristic lab with floating holograms related to the topic, or a striking concept scene. No text."
+ "cover_visual": "illustration for the cover, exactly one of: {visuals}"
 }}
 Highlight markup (use sparingly, it is rendered as colored words): **double asterisks** = cyan,
 ==double equals== = yellow. Titles may highlight one short phrase in cyan.
 "slides" must have exactly {n} items (empty list if 0). Flow: what you see -> why it
 happens -> the key idea -> why it matters to the reader. Do not state a number unless it
-appears in the SOURCE TEXT."""
+appears in the SOURCE TEXT. Give neighbouring slides different visuals.
+Visual meanings: atom=atoms/quantum, waves=waves/energy, circuit=chips/electronics,
+lattice=molecules/materials, prism=light/colour, ripples=sound/radio/wifi,
+field=electric or magnetic fields, chart=measurements/comparisons, phone=screens/devices,
+helix=biology/DNA."""
     last = None
     for _ in range(2):
         try:

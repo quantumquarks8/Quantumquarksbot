@@ -1,18 +1,18 @@
-"""Neon template for @quantumquarks8 posts (1080x1350, 4:5).
+"""Navy/neon template for @quantumquarks8 posts (1080x1350, 4:5). Zero cost: no AI images.
 
-Cover : full-bleed artwork, big white title on top, CTA line at the bottom.
-Slides: dark navy canvas, artwork fading in from the top, "N. TITLE" on top,
-        rounded dark caption box at the bottom.
+Cover : full-bleed drawn scene, big white title on top, CTA line at the bottom.
+Slides: dark navy canvas, drawn scene fading in, "N. TITLE" on top,
+        rounded dark caption box at the bottom, page dots underneath.
 Rich text: **cyan words**  and  ==yellow words==  inside any title/body text.
-If an artwork file is missing, a built-in glowing atom scene is drawn instead.
+Scenes come from scenes.py; the writer picks one per slide ("visual"), or a keyword match does.
 """
-import math
 import os
-import random
 import re
 import zlib
 
-from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+import scenes
 
 W, H = 1080, 1350
 NAVY, NAVY_B = (6, 11, 28), (10, 24, 52)
@@ -44,14 +44,6 @@ def font(size, role="title"):
 
 
 # ---------------- images ----------------
-def crop_fill(im, w, h):
-    im = im.convert("RGB")
-    s = max(w / im.width, h / im.height)
-    im = im.resize((int(im.width * s) + 1, int(im.height * s) + 1), Image.LANCZOS)
-    left, top = (im.width - w) // 2, (im.height - h) // 2
-    return im.crop((left, top, left + w, top + h))
-
-
 def vertical_gradient(w, h, top, bottom):
     img = Image.new("RGB", (w, h))
     d = ImageDraw.Draw(img)
@@ -85,37 +77,6 @@ def scrim(img, top_h, top_a, bot_h, bot_a):
     return Image.alpha_composite(img.convert("RGBA"), ov).convert("RGB")
 
 
-def neon_scene(w, h, seed=0):
-    """Built-in glowing atom artwork, used when no AI image is available."""
-    rnd = random.Random(seed)
-    base = Image.new("RGB", (w, h), NAVY)
-    glow = ImageOps.invert(Image.radial_gradient("L")).resize((w, h), Image.BICUBIC)
-    glow = glow.point(lambda v: int(v * 0.6))
-    base = Image.composite(Image.new("RGB", (w, h), (8, 72, 98)), base, glow)
-
-    layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    d = ImageDraw.Draw(layer)
-    cx, cy, R = w // 2, int(h * 0.5), min(w, h) * 0.36
-    for ang in (rnd.choice((0, 15)), 60, 120):
-        a = math.radians(ang)
-        pts = []
-        for t in range(0, 361, 3):
-            th = math.radians(t)
-            x, y = R * math.cos(th), R * 0.36 * math.sin(th)
-            pts.append((cx + x * math.cos(a) - y * math.sin(a), cy + x * math.sin(a) + y * math.cos(a)))
-        d.line(pts, fill=CYAN + (255,), width=4)
-        th = math.radians(rnd.uniform(0, 360))
-        x, y = R * math.cos(th), R * 0.36 * math.sin(th)
-        ex, ey = cx + x * math.cos(a) - y * math.sin(a), cy + x * math.sin(a) + y * math.cos(a)
-        d.ellipse([ex - 17, ey - 17, ex + 17, ey + 17], fill=(200, 252, 255, 255))
-    d.ellipse([cx - 36, cy - 36, cx + 36, cy + 36], fill=(210, 253, 255, 255))
-    for _ in range(110):
-        x, y, r = rnd.randrange(w), rnd.randrange(h), rnd.choice((2, 3, 4))
-        d.ellipse([x - r, y - r, x + r, y + r], fill=CYAN + (rnd.randint(70, 190),))
-    halo = layer.filter(ImageFilter.GaussianBlur(14))
-    out = Image.alpha_composite(base.convert("RGBA"), halo)
-    out = Image.alpha_composite(out, halo)
-    return Image.alpha_composite(out, layer).convert("RGB")
 
 
 # ---------------- rich text ----------------
@@ -209,16 +170,28 @@ def cta_text(brand):
 
 
 # ---------------- slide types ----------------
-def _content_canvas(art, seed):
+def page_dots(img, n, total, y=H - 31):
+    """Small progress dots (current one is a cyan pill) under the caption box."""
+    if total < 2:
+        return
+    d = ImageDraw.Draw(img)
+    r, gap = 6, 22
+    widths = [34 if i == n else 2 * r for i in range(total)]
+    x = (W - (sum(widths) + (gap - 2 * r) * (total - 1))) / 2
+    for i, wd in enumerate(widths):
+        fill = CYAN if i == n else (70, 95, 130)
+        d.rounded_rectangle([x, y - r, x + wd, y + r], radius=r, fill=fill)
+        x += wd + gap - 2 * r
+
+
+def _content_canvas(visual, seed):
     bg = vertical_gradient(W, W + 270, NAVY, NAVY_B).crop((0, 0, W, H))
-    sq = crop_fill(art if art else neon_scene(W, W, seed), W, W)
-    bg.paste(sq, (0, 160), fade_mask(W, W, 220, 300))
+    bg.paste(scenes.draw(visual, W, W, seed), (0, 160), fade_mask(W, W, 220, 300))
     return bg
 
 
-def render_cover(post, brand, art, seed):
-    img = crop_fill(art if art else neon_scene(W, H, seed), W, H)
-    img = scrim(img, 520, 215, 420, 225)
+def render_cover(post, brand, visual, seed):
+    img = scrim(scenes.draw(visual, W, H, seed), 520, 215, 420, 225)
     d = ImageDraw.Draw(img)
     f, lines, lh = fit_rich(d, post["hook"], "title", W - 2 * MARGIN, 380, 116, 60, 1.12, upper=True)
     draw_lines(d, W / 2, 62, lines, f, lh, stroke=3)
@@ -227,15 +200,15 @@ def render_cover(post, brand, art, seed):
     return img
 
 
-def render_content(n, title, body, art, seed):
-    img = _content_canvas(art, seed)
+def render_content(n, title, body, visual, seed):
+    img = _content_canvas(visual, seed)
     img = caption_box(img, body)
     draw_title(img, f"{n}. {title}" if n else title)
     return img
 
 
-def render_outro(post, brand, art, seed):
-    base = crop_fill(art if art else neon_scene(W, H, seed), W, H).filter(ImageFilter.GaussianBlur(16))
+def render_outro(post, brand, visual, seed):
+    base = scenes.draw(visual, W, H, seed).filter(ImageFilter.GaussianBlur(16))
     img = scrim(base, 300, 150, 300, 150)
     img = caption_box(img, post["takeaway"], bottom=H - 360, max_h=420)
     draw_title(img, "REMEMBER **THIS**")
@@ -246,34 +219,42 @@ def render_outro(post, brand, art, seed):
 
 
 # ---------------- public entry point ----------------
-def _open(p):
-    try:
-        return Image.open(p) if p else None
-    except Exception:
-        return None
+def choose_visuals(post, fmt):
+    """[cover_visual, slide1_visual, ...]: the writer's choice if valid, else a keyword pick.
+    Neighbouring slides never share a scene."""
+    cover = scenes.normalize(post.get("cover_visual")) or scenes.pick(
+        f"{post.get('topic', '')} {post.get('hook', '')}", 0)
+    out, prev = [cover], cover
+    if fmt == "carousel":
+        for i, s in enumerate(post["slides"]):
+            v = scenes.normalize(s.get("visual"))
+            if not v or v == prev:
+                v = scenes.pick(f"{s.get('title', '')} {s.get('body', '')}", i + 1, avoid=prev)
+            out.append(v)
+            prev = v
+    return out
 
 
-def render_post(post, fmt, out_dir, brand, arts=None):
-    """arts = [cover_art, slide1_art, slide2_art, ...] (paths or None). Returns JPEG paths.
-    Instagram's publishing API accepts JPEG only, so everything is saved as .jpg."""
+def render_post(post, fmt, out_dir, brand):
+    """Draws every slide and saves them as 1080x1350 JPEGs (Instagram's publishing API
+    accepts JPEG only). Returns the paths in order."""
     os.makedirs(out_dir, exist_ok=True)
     seed = zlib.crc32(post["topic"].encode())
-    arts = list(arts or [])
-    need = 1 + (len(post["slides"]) if fmt == "carousel" else 0)
-    arts += [None] * (need - len(arts))
+    visuals = choose_visuals(post, fmt)
 
     if fmt == "single":
-        images = [render_content(0, post["hook"], post["short_answer"], _open(arts[0]), seed)]
+        images = [render_content(0, post["hook"], post["short_answer"], visuals[0], seed)]
     else:
-        cover_art = _open(arts[0])
-        images = [render_cover(post, brand, cover_art, seed)]
+        images = [render_cover(post, brand, visuals[0], seed)]
         for i, s in enumerate(post["slides"], start=1):
-            images.append(render_content(i, s["title"], s["body"], _open(arts[i]), seed + i))
-        images.append(render_outro(post, brand, cover_art, seed))
+            images.append(render_content(i, s["title"], s["body"], visuals[i], seed + i))
+        images.append(render_outro(post, brand, visuals[0], seed))
+        for i, im in enumerate(images[1:-1], start=1):
+            page_dots(im, i, len(images))
 
     paths = []
     for i, im in enumerate(images, start=1):
         p = os.path.join(out_dir, f"slide_{i:02d}.jpg")
-        im.save(p, "JPEG", quality=95)
+        im.convert("RGB").save(p, "JPEG", quality=92, optimize=True, progressive=False)
         paths.append(p)
     return paths

@@ -36,6 +36,31 @@ def check():
     return ok
 
 
+def validate_images(paths, fmt):
+    """Problems Instagram would reject (or silently mangle) - checked before anything is uploaded."""
+    from PIL import Image
+    problems = []
+    if fmt == "carousel" and not 2 <= len(paths) <= 10:
+        problems.append(f"a carousel needs 2-10 images, found {len(paths)}")
+    for p in paths:
+        name = os.path.basename(p)
+        if os.path.getsize(p) > 8 * 1024 * 1024:
+            problems.append(f"{name} is larger than 8 MB")
+        try:
+            with Image.open(p) as im:
+                im.verify()
+            with Image.open(p) as im:
+                if im.format != "JPEG":
+                    problems.append(f"{name} is {im.format}, Instagram needs JPEG")
+                if im.size != (1080, 1350):
+                    problems.append(f"{name} is {im.size[0]}x{im.size[1]}, expected 1080x1350")
+                if im.mode != "RGB":
+                    problems.append(f"{name} is {im.mode}, expected RGB")
+        except Exception as e:
+            problems.append(f"{name} cannot be read ({e})")
+    return problems
+
+
 def publish_folder(folder, auto_yes=False):
     import hosting
     import instagram
@@ -58,12 +83,14 @@ def publish_folder(folder, auto_yes=False):
         return None
 
     fmt = meta.get("format", "carousel")
-    ai_art = bool(glob.glob(os.path.join(folder, "art_*.png")))  # AI-generated images present
+    problems = validate_images(paths, fmt)
+    if problems:
+        print("Not posting - image problems:\n  - " + "\n  - ".join(problems))
+        return None
     print(f"\nPost: {meta['post']['topic']}  [{fmt}, {len(paths)} image(s)]")
     print("-" * 60)
     print(caption)
     print("-" * 60)
-    print("AI label will be applied." if ai_art else "No AI artwork detected, so no AI label.")
     issues = meta.get("fact_check_issues") or []
     if issues:
         print("Fact-check notes from the writer:")
@@ -75,15 +102,19 @@ def publish_folder(folder, auto_yes=False):
             print("Cancelled. Nothing was posted.")
             return None
 
+    good, msg = hosting.check_repo()
+    if not good:
+        print(f"Not posting - {msg}")
+        return None
     print("Uploading images to GitHub...")
     urls = hosting.upload_images(paths, os.path.basename(folder))
-    hosting.wait_until_live(urls)
+    hosting.wait_until_live(urls, paths)  # every slide must be public BEFORE Instagram is called
 
     print("Publishing to Instagram...")
     if fmt == "single" or len(urls) == 1:
-        media_id = instagram.publish_single(urls[0], caption, ai_generated=ai_art)
+        media_id = instagram.publish_single(urls[0], caption)
     else:
-        media_id = instagram.publish_carousel(urls, caption, ai_generated=ai_art)
+        media_id = instagram.publish_carousel(urls, caption)
 
     link = instagram.permalink(media_id)
     with open(posted_marker, "w", encoding="utf-8") as f:

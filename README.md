@@ -1,7 +1,7 @@
 # Quantum Quarks bot (stage 1)
 
 Pipeline: pick topic -> Wikipedia research -> Gemini writes post -> Gemini fact-checks it
--> Cloudflare FLUX artwork (cover + one per slide) -> Pillow neon template -> output folder.
+-> Pillow draws every slide (navy/neon, 1080x1350, no AI images, zero cost) -> output folder.
 Output: `output/<date>-<topic>-<format>/` with slide_XX.jpg, caption.txt, post.json.
 Images are JPEG because Instagram's publishing API only accepts JPEG.
 
@@ -20,14 +20,14 @@ Images are JPEG because Instagram's publishing API only accepts JPEG.
     python main.py                            # carousel, fresh topic
     python main.py --format single
     python main.py --topic "How does flash memory work?"
-    python main.py --images cover             # AI image for the cover only (saves quota)
-    python main.py --images none              # built-in glowing-atom visuals, no AI
 
 ## Template notes
-- Cover: full-bleed art, big title, CTA line. Slides: "N. TITLE" on top, art fading in, dark caption box.
+- Cover: full-bleed drawn scene, big title, CTA line. Slides: "N. TITLE" on top, scene fading in,
+  dark caption box, page dots.
+- Scenes (scenes.py): atom, waves, circuit, lattice, prism, ripples, field, chart, phone, helix.
+  The writer picks one per slide ("visual"); if it doesn't, a keyword match picks one, and
+  neighbouring slides never repeat. Preview them all: `python scenes_preview.py`.
 - Highlights: the writer marks **cyan words** and ==yellow words==, rendered automatically.
-- If Cloudflare's free daily allowance runs out mid-run, remaining slides switch to the
-  built-in visuals instead of failing.
 - CTA text: set CTA_TEXT in .env to change it. BRAND_HANDLE sets the @handle.
 - Emoji in titles are not drawn (Pillow needs a colour-emoji font); use them in captions.
 - Swap fonts by putting Title.ttf / Body.ttf / UI.ttf into ./fonts.
@@ -44,9 +44,12 @@ Extra .env values: IG_ACCESS_TOKEN, IG_USER_ID, GH_TOKEN, GH_REPO (see .env.exam
     python main.py --post                     # make a post, show it, ask y/N, then publish
     python publish.py output/<folder>         # publish an already-made post (asks y/N)
 
-- Images are committed to posts/<folder>/ in your PUBLIC GitHub repo; Instagram downloads them from there.
+- Before anything is uploaded, every slide is checked (JPEG, RGB, 1080x1350, under 8 MB, 2-10 slides)
+  and the repo is checked to be public.
+- Images are committed to posts/<folder>/ in your PUBLIC GitHub repo. The raw URLs are pinned to the
+  upload commit SHA, and each one is fetched (no auth) and must return the exact bytes as image/jpeg
+  before the Graph API is called; Instagram downloads them from there.
 - Carousels: one container per slide, then the carousel container, then publish.
-- If any AI artwork (art_*.png) is in the folder, the post is published with Instagram's AI label.
 - posted.json is written after publishing; the bot refuses to post the same folder twice.
 - The long-lived Instagram token lasts 60 days; refresh logic comes in stage 3.
 
